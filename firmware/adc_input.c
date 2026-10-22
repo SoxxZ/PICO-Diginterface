@@ -12,7 +12,28 @@ static uint16_t adc_buf1[ADC_BUF_SAMPLES];
 static int16_t adc_converted[ADC_BUF_SAMPLES];
 static int adc_dma_chan0, adc_dma_chan1;
 
+/* Per-code DNL correction, built once at init (8 KB RAM). Applied to every
+ * RAW 12-bit sample BEFORE the 8x average: averaging the raw code first
+ * hides code-boundary nonlinearity, which is the measured input distortion. */
+static uint16_t adc_lut[4096];
+
 #define ADC_OUT_SAMPLES (ADC_BUF_SAMPLES / ADC_OVERSAMPLE)
+
+static void adc_lut_build(void) {
+    for (int i = 0; i < 4096; i++)
+        adc_lut[i] = adc_correct((uint16_t)i);
+}
+
+/* Average -> bias -> scale to int16, clamped. (avg-2048)*16 overflows int16
+ * for samples near the ADC rails, and RP2040-E11 says ERR/VSRC bits can be
+ * set in the upper bits, so callers mask with 0xFFF before summing. */
+static inline int16_t adc_emit(uint32_t sum) {
+    uint16_t avg = (uint16_t)(sum / ADC_OVERSAMPLE);
+    int v = ((int)avg - ADC_BIAS) * 16;
+    if (v > 32767)  v = 32767;
+    if (v < -32768) v = -32768;
+    return (int16_t)v;
+}
 
 static void adc_dma_irq(void) {
     if (dma_hw->ints0 & (1u << adc_dma_chan0)) {
@@ -21,9 +42,8 @@ static void adc_dma_irq(void) {
         for (int i = 0; i < ADC_BUF_SAMPLES; i += ADC_OVERSAMPLE) {
             uint32_t sum = 0;
             for (int j = 0; j < ADC_OVERSAMPLE; j++)
-                sum += adc_buf0[i + j];
-            uint16_t avg = (uint16_t)(sum / ADC_OVERSAMPLE);
-            adc_converted[o++] = (int16_t)(((int)avg - 2048) * 16);
+                sum += adc_lut[adc_buf0[i + j] & 0xFFF];
+            adc_converted[o++] = adc_emit(sum);
         }
         tud_audio_write((uint8_t *)adc_converted, ADC_OUT_SAMPLES * 2);
         dma_channel_set_write_addr(adc_dma_chan0, adc_buf0, false);
@@ -35,9 +55,8 @@ static void adc_dma_irq(void) {
         for (int i = 0; i < ADC_BUF_SAMPLES; i += ADC_OVERSAMPLE) {
             uint32_t sum = 0;
             for (int j = 0; j < ADC_OVERSAMPLE; j++)
-                sum += adc_buf1[i + j];
-            uint16_t avg = (uint16_t)(sum / ADC_OVERSAMPLE);
-            adc_converted[o++] = (int16_t)(((int)avg - 2048) * 16);
+                sum += adc_lut[adc_buf1[i + j] & 0xFFF];
+            adc_converted[o++] = adc_emit(sum);
         }
         tud_audio_write((uint8_t *)adc_converted, ADC_OUT_SAMPLES * 2);
         dma_channel_set_write_addr(adc_dma_chan1, adc_buf1, false);
@@ -46,6 +65,7 @@ static void adc_dma_irq(void) {
 }
 
 void adc_input_init(void) {
+    adc_lut_build();
     adc_init();
     sleep_us(10);
     adc_gpio_init(ADC_PIN);

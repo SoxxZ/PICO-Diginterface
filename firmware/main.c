@@ -22,8 +22,7 @@ static uint32_t blink_interval_ms = 250;
 static int8_t mute[2];
 static int16_t volume[2];
 
-static int16_t spk_buf[48];
-static volatile int spk_data_size = 0;
+static int16_t last_sample = 0;
 
 static void audio_task(void);
 static void led_blinking_task(void);
@@ -185,18 +184,6 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
     if (ITF_NUM_AUDIO_STREAMING_SPK == itf && alt != 0)
         blink_interval_ms = 0;
 
-    spk_data_size = 0;
-    return true;
-}
-
-bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes_received,
-                                   uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
-    (void)rhport;
-    (void)func_id;
-    (void)ep_out;
-    (void)cur_alt_setting;
-
-    spk_data_size = tud_audio_read(spk_buf, n_bytes_received);
     return true;
 }
 
@@ -210,18 +197,28 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id,
 }
 
 void audio_task(void) {
-    if (spk_data_size) {
-        int16_t *src = spk_buf;
-        int count = spk_data_size / 2;
+    int16_t buf[48];
+    uint16_t n;
+    /* Drain everything the host has sent since the last call (may be >1
+     * packet after main-loop jitter). Reading here instead of in
+     * rx_done_pre_read_cb means no packet is ever overwritten unread, which
+     * was dropping samples and showing up as phase glitches. An odd-length
+     * tail byte is consumed too, keeping the S16 stream aligned. */
+    while ((n = tud_audio_read(buf, sizeof(buf))) > 0) {
+        int count = n / 2;
         uint32_t now = time_us_32();
         for (int i = 0; i < count; i++) {
-            audio_pdm_output_write(src[i]);
-            ptt_process_sample(src[i], now);
+            audio_pdm_output_write(buf[i]);
+            ptt_process_sample(buf[i], now);
+            last_sample = buf[i];
         }
-        spk_data_size = 0;
     }
+    /* Keep the PDM FIFO fed between USB packets. Repeat the last REAL sample
+     * instead of zero: a clock-skew slip becomes a single-sample phase step
+     * (0.13 rad at 997 Hz, below the 0.35 rad detector) rather than a
+     * full-amplitude zero hole that distorts the waveform. */
     while (audio_pdm_output_is_ready())
-        audio_pdm_output_write(0);
+        audio_pdm_output_write(last_sample);
 }
 
 static void cdc_task(void) {
