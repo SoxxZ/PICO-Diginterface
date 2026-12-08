@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # ARM GCC cross-compiler for RP2040
       - name: Install ARM GCC toolchain
@@ -33,7 +33,7 @@ jobs:
       # Cache the Pico SDK so it isn't re-downloaded on every run
       - name: Cache Pico SDK
         id: cache-pico-sdk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/pico-sdk
           key: pico-sdk-${{ env.PICO_SDK_VERSION }}
@@ -58,7 +58,7 @@ jobs:
 
       # Upload the .uf2 so it's downloadable from the Actions run page
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ github.sha }}
           path: ${{ github.workspace }}/build/*.uf2
