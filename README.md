@@ -54,9 +54,15 @@ When connected to a host PC, the firmware presents three USB interfaces:
 
 #### Prerequisites
 
-- [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) v1.5.1 or later
+- [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) v2.3.1 (CI builds against this version)
 - CMake 3.19+
 - ARM GCC toolchain
+
+> **Note:** the build patches the TinyUSB RP2040 driver bundled in the Pico SDK
+> (see `firmware/patches/` and `firmware/CMakeLists.txt`). That patch fixes a
+> DPRAM allocator leak that otherwise hangs the ISO endpoints on UAC2
+> `SET_INTERFACE` (audio start/stop). Do not remove it until the SDK ships a
+> TinyUSB newer than 0.18.0.
 
 #### Compiling
 

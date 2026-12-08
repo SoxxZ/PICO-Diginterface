@@ -30,8 +30,19 @@ target_link_libraries(PICO-Diginterface
     tinyusb_board
 )
 
-# Patch tinyusb RP2040 DCD: replace with upstream master transfer engine (state-machine based)
-# + bitmap DPRAM allocator (PR tinyusb#1802). Fixes ISO endpoint hangs on SET_INTERFACE.
+# Patch the TinyUSB RP2040 driver bundled with the Pico SDK (TinyUSB 0.18.0).
+#
+# The critical fix is the DPRAM allocator. The SDK's allocator only bumps a
+# pointer forward and never frees per endpoint, so every UAC2 alt-setting cycle
+# (host starting/stopping audio) leaks DPRAM until the allocator's hard_assert
+# trips and the ISO endpoints hang on SET_INTERFACE. The replacement uses a
+# 64-block bitmap with per-endpoint free. It also brings in the newer
+# state-machine transfer engine from upstream master (PR tinyusb#1802).
+#
+# Do not delete this patch: without it the UAC2 mic/speaker streams fail as
+# soon as audio is started/stopped a few times. Revisit only once a released
+# TinyUSB (> 0.18.0) contains the fix; then prefer an external TinyUSB with
+# PICO_TINYUSB_PATH over copying files into the SDK.
 # See: https://github.com/hathach/tinyusb/issues/3213
 set(TINYUSB_PORT_DIR "${PICO_SDK_PATH}/lib/tinyusb/src/portable/raspberrypi/rp2040")
 
